@@ -1,0 +1,6 @@
+{
+  "name": "ClearBooks",
+  "description": "Double-entry small business accounting with multi-company isolation, immutable ledger entries, invoicing, expenses, bank reconciliation, and financial reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
