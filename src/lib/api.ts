@@ -19,6 +19,15 @@ import type {
 export interface ActorContext {
   name: string;
   role: UserRole;
+  accessToken?: string;
+}
+
+export interface SupabaseStatusPayload {
+  server_configured: boolean;
+  client_configured: boolean;
+  project_host: string | null;
+  schema_ready: boolean;
+  status_message: string;
 }
 
 export interface WorkspacePayload {
@@ -31,12 +40,18 @@ export interface WorkspacePayload {
 }
 
 async function request<T>(url: string, actor: ActorContext, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-actor-name': actor.name,
+    'x-actor-role': actor.role,
+  };
+  if (actor.accessToken) {
+    headers['Authorization'] = `Bearer ${actor.accessToken}`;
+  }
   const res = await fetch(url, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
-      'x-actor-name': actor.name,
-      'x-actor-role': actor.role,
+      ...headers,
       ...(init?.headers ?? {}),
     },
   });
@@ -211,6 +226,16 @@ export const api = {
 
   exportCompanyData: (companyId: string, actor: ActorContext) =>
     request<Record<string, unknown>>(`/api/companies/${companyId}/export`, actor),
+
+  getSupabaseStatus: (actor: ActorContext) => request<SupabaseStatusPayload>('/api/supabase/status', actor),
+  getSupabaseMigrationSql: (actor: ActorContext) =>
+    request<{ migrationSql: string; pgTapTestSql: string }>('/api/supabase/migration-sql', actor),
+  syncCompanyToSupabase: (companyId: string, actor: ActorContext) =>
+    request<{ supabase_company_id: string; synced_accounts: number; synced_entries: number }>(
+      `/api/supabase/sync-company/${companyId}`,
+      actor,
+      { method: 'POST', body: '{}' },
+    ),
 };
 
 export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>): void {

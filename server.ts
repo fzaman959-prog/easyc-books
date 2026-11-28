@@ -33,6 +33,12 @@ import {
   voidInvoice,
   withTransaction,
 } from './server/ledger.ts';
+import {
+  getSupabaseConnectionStatus,
+  readMigrationBundle,
+  syncCompanyToSupabase,
+  verifySupabaseBearerToken,
+} from './server/supabase.ts';
 import type { UserRole } from './src/shared/types.ts';
 
 const db = getDb();
@@ -43,8 +49,27 @@ app.use(express.json({ limit: '2mb' }));
 
 const RoleSchema = z.enum(['Owner', 'Admin', 'Staff', 'Viewer']);
 
-function getActor(req: express.Request): { actorName: string; actorRole: UserRole } {
-  const rawName = String(req.header('x-actor-name') ?? 'Elena Vance').trim().slice(0, 80);
+interface AuthedRequest extends express.Request {
+  verifiedEmail?: string;
+}
+
+app.use(async (req: AuthedRequest, _res, next) => {
+  const authHeader = req.header('authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    try {
+      const user = await verifySupabaseBearerToken(authHeader);
+      if (user?.email) {
+        req.verifiedEmail = user.email;
+      }
+    } catch {
+      // Ignore invalid optional token; actor headers remain active for demo roles
+    }
+  }
+  next();
+});
+
+function getActor(req: AuthedRequest): { actorName: string; actorRole: UserRole } {
+  const rawName = String(req.verifiedEmail || req.header('x-actor-name') || 'Elena Vance').trim().slice(0, 80);
   const rawRole = String(req.header('x-actor-role') ?? 'Owner').trim();
   const parsedRole = RoleSchema.safeParse(rawRole);
   return {
@@ -531,6 +556,35 @@ app.get(
       accounting_periods: db.prepare('SELECT * FROM accounting_periods WHERE company_id = ?').all(companyId),
       audit_log: db.prepare('SELECT * FROM audit_log WHERE company_id = ? ORDER BY created_at DESC').all(companyId),
     };
+  }),
+);
+
+// External Supabase Integration Routes
+app.get(
+  '/api/supabase/status',
+  handleRoute(async () => {
+    return getSupabaseConnectionStatus();
+  }),
+);
+
+app.get(
+  '/api/supabase/migration-sql',
+  handleRoute(() => {
+    return readMigrationBundle();
+  }),
+);
+
+app.post(
+  '/api/supabase/sync-company/:companyId',
+  handleRoute(async (req: AuthedRequest) => {
+    const companyId = req.params.companyId;
+    assertCompanyExists(db, companyId);
+    const { actorName, actorRole } = getActor(req);
+    assertRole(actorRole, ['Owner', 'Admin']);
+    const ownerEmail = req.verifiedEmail || 'owner@company.local';
+    const result = await syncCompanyToSupabase(db, companyId, ownerEmail);
+    appendAuditLog(db, companyId, actorName, 'supabase.company_synced', 'company', companyId, result);
+    return result;
   }),
 );
 
